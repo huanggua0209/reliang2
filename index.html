@@ -2253,9 +2253,12 @@ function openLogSheet(l){
   }
 }
 
+function validWeights(){
+  return (S.db.weights||[]).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x.date)) && isFinite(+x.kg) && +x.kg>0);
+}
 function latestWeight(){
-  const w=[...S.db.weights].sort((a,b)=>b.date.localeCompare(a.date));
-  return w.length ? +w[0].kg : +S.db.profile.weight;
+  const w=validWeights().sort((a,b)=>b.date.localeCompare(a.date));
+  return w.length ? +w[0].kg : (+S.db.profile.weight||0);
 }
 
 /* ================= 7. 同步 ================= */
@@ -2354,7 +2357,7 @@ function viewHome(){
 
   // 体重条
   const curW = latestWeight();
-  const wAsc=[...S.db.weights].sort((a,b)=>a.date.localeCompare(b.date));
+  const wAsc=validWeights().sort((a,b)=>a.date.localeCompare(b.date));
   const yest=(()=>{ const d=new Date(); d.setDate(d.getDate()-1);
     return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
   const yRec=wAsc.find(x=>x.date===yest);
@@ -2424,13 +2427,14 @@ function viewAdd(){
   const search=el('div','card');
   search.innerHTML=`
     <div style="display:flex;gap:8px;align-items:center">
-      <input class="inp" id="fq" placeholder="搜食物：米饭 / 奶茶 / 麦当劳 / 外卖" style="margin-top:0;flex:1">
-      <button class="btn ${A.multi?'':'ghost'}" id="multiBtn" style="white-space:nowrap;padding:11px 12px;font-size:13px">${A.multi?'多选中':'多选'}</button>
+      <input class="inp" id="fq" placeholder="搜食物：米饭 / 奶茶 / 麦当劳" style="margin-top:0;flex:1;min-width:0">
+      <button class="btn ghost" id="customBtn" title="直接填热量" style="white-space:nowrap;padding:11px 10px;font-size:13px">✎ 手动</button>
+      <button class="btn ${A.multi?'':'ghost'}" id="multiBtn" style="white-space:nowrap;padding:11px 10px;font-size:13px">${A.multi?'多选中':'多选'}</button>
     </div>
     <div id="selbar"></div>
     <div id="catbar" style="display:flex;gap:6px;overflow-x:auto;padding:10px 0 2px;-webkit-overflow-scrolling:touch"></div>
     <div class="searchlist" id="flist"></div>
-    <button class="btn ghost" id="customBtn" style="width:100%;margin-top:10px">找不到？手动输入热量</button>`;
+    <div class="help" id="noResult" style="display:none;margin-top:6px">没找到？点右上「✎ 手动」直接填热量。</div>`;
   w.appendChild(search);
 
   const list=search.querySelector('#flist');
@@ -2522,7 +2526,7 @@ function viewAdd(){
     }
 
     arr=arr.slice(0,80);
-    if(!arr.length){ list.appendChild(el('div','help','没有匹配的食物，可以「手动输入热量」')); return; }
+    if(!arr.length){ list.appendChild(el('div','help','没有匹配的食物，点上面「✎ 手动」直接填热量')); return; }
     arr.forEach(f=>{
       const on = A.multi && A.sel[f.id];
       const it=el('div','sitem',
@@ -2787,8 +2791,11 @@ function viewWeight(){
     </div>`));
 
   const card=el('div','card');
-  card.innerHTML=`<div style="font-weight:600;margin-bottom:8px">记录今天的体重</div>
+  card.innerHTML=`<div style="font-weight:600;margin-bottom:8px">记录体重</div>
     <input class="inp" id="wKg" inputmode="decimal" placeholder="体重 kg，例如 68.5" style="margin-top:0">
+    <div class="field" style="margin-top:6px"><label>日期</label>
+      <input type="date" id="wDate" value="${today()}"></div>
+    <div class="help" style="margin-top:2px">可以补录以前的体重，补 2 天以上就能看到趋势曲线。</div>
     <button class="btn" id="wSave" style="width:100%;margin-top:10px">保存</button>`;
   w.appendChild(card);
   setTimeout(()=>{
@@ -2797,16 +2804,30 @@ function viewWeight(){
     btn.onclick=()=>{
       const kg=parseFloat(document.getElementById('wKg').value||'0')||0;
       if(kg<20||kg>300){ toast('体重看起来不对'); return; }
-      const d=today();
+      const dEl=document.getElementById('wDate');
+      const d=(dEl&&dEl.value)||today();
       const i=S.db.weights.findIndex(x=>x.date===d);
       if(i>=0) S.db.weights[i].kg=kg; else S.db.weights.push({date:d, kg});
-      S.db.profile.weight=kg;   // 同步到资料，代谢跟着更新
+      // 只有记的是最近一天，才同步到资料（否则代谢会被历史数据覆盖）
+      const latest=[...S.db.weights].sort((a,b)=>b.date.localeCompare(a.date))[0];
+      if(latest) S.db.profile.weight=+latest.kg;
       save(); render(); toast('已记录');
     };
   },0);
 
   // 趋势图
-  const asc=[...S.db.weights].sort((a,b)=>a.date.localeCompare(b.date));
+  const asc=validWeights().sort((a,b)=>a.date.localeCompare(b.date));
+  if(asc.length<2){
+    const tip=el('div','card');
+    tip.style.background='#F0FBF6';
+    const msg = asc.length===0
+      ? '还没有体重记录。上面填一次今天的，明天再称一次，这里就会出现曲线。'
+      : `现在只有 1 条（${asc[0].date} · ${asc[0].kg}kg）。可以往上选个以前的日期补录，凑够 2 条就能看到曲线、周变化和按月统计。`;
+    tip.innerHTML=`<div style="font-size:13.5px;font-weight:600;margin-bottom:4px">趋势图需要至少 2 次记录</div>
+      <div class="help" style="margin-top:0">${msg}</div>`;
+    w.appendChild(tip);
+  }
+
   if(asc.length>=2){
     const minW=Math.min(...asc.map(x=>+x.kg), +p.goalWeight||Infinity);
     const maxW=Math.max(...asc.map(x=>+x.kg));
@@ -2858,7 +2879,7 @@ function viewWeight(){
 
   // 列表
   const list=el('div','card');
-  const arr=[...S.db.weights].sort((a,b)=>b.date.localeCompare(a.date));
+  const arr=validWeights().sort((a,b)=>b.date.localeCompare(a.date));
   if(!arr.length) list.appendChild(el('div','help','还没有体重记录'));
   arr.forEach(x=>{
     const row=el('div','rowitem',
@@ -2952,6 +2973,13 @@ function viewMe(){
         activity:+document.getElementById('pAct').value||1.375,
         goalWeight:+document.getElementById('pGoal').value||0,
         rate:+document.getElementById('pRate').value||0.5 };
+      // 自动补一条今天的体重，趋势图才有起点
+      const kw=+S.db.profile.weight||0;
+      if(kw>0){
+        const td=today();
+        const i=S.db.weights.findIndex(x=>x.date===td);
+        if(i>=0) S.db.weights[i].kg=kw; else S.db.weights.push({date:td, kg:kw});
+      }
       save(); render(); toast('已保存');
     };
   },0);
